@@ -1,24 +1,8 @@
-import { UserModel, DonorModel, DonationRequestModel } from "../auth/db";
+import { UserModel, DonorModel, DonationRequestModel } from "../auth/db.js";
 
-export async function getDonorById(id: string) {
-  const user = await UserModel.findById(id).select("-password");
-  if (!user) {
-    throw new Error("User not found");
-  }
-  
-  const donor = await DonorModel.findOne({ userId: id }).select("-__v");
-  
-  let totalDonations = 0;
-  if (donor) {
-    totalDonations = donor.totalDonations;
-  } else {
-    // Count donation requests created by this user
-    const requests = await DonationRequestModel.countDocuments({ createdBy: id });
-    totalDonations = requests;
-  }
-  
+function buildDonor(user: any, totalDonations: number, lastDonationDate?: Date | null) {
   return {
-    id: user._id,
+    id: String(user._id),
     name: user.name,
     email: user.email,
     bloodGroup: user.bloodGroup,
@@ -28,50 +12,65 @@ export async function getDonorById(id: string) {
     role: user.role,
     isBlocked: user.isBlocked,
     totalDonations,
+    lastDonationDate: lastDonationDate || null,
   };
+}
+
+async function getDonationStats(userId: string) {
+  const donor = await DonorModel.findOne({ userId }).select("totalDonations lastDonationDate");
+  if (donor) {
+    return {
+      totalDonations: donor.totalDonations || 0,
+      lastDonationDate: donor.lastDonationDate,
+    };
+  }
+  const requests = await DonationRequestModel.countDocuments({
+    $or: [{ createdBy: userId }, { donorId: userId }],
+    status: "done",
+  });
+  return { totalDonations: requests, lastDonationDate: undefined };
+}
+
+export async function getDonorById(id: string) {
+  const user = await UserModel.findById(id).select("-password");
+  if (!user) throw new Error("Donor not found");
+  const stats = await getDonationStats(id);
+  return buildDonor(user, stats.totalDonations, stats.lastDonationDate);
 }
 
 export async function searchDonors(filters: {
   bloodGroup?: string;
   district?: string;
   upazila?: string;
+  name?: string;
+  page?: number | string;
+  limit?: number | string;
 }) {
-  const query: any = {};
-  
+  const page = Math.max(1, Number(filters.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(filters.limit) || 12));
+  const query: any = { isBlocked: false, role: { $in: ["donor", "volunteer", "admin"] } };
+
   if (filters.bloodGroup) query.bloodGroup = filters.bloodGroup;
   if (filters.district) query.district = filters.district;
   if (filters.upazila) query.upazila = filters.upazila;
-  
-  // Only return non-blocked users
-  query.isBlocked = false;
-  
-  const users = await UserModel.find(query)
-    .select("-password")
-    .limit(20);
-  
-  const donors = await Promise.all(users.map(async (user) => {
-    const donor = await DonorModel.findOne({ userId: user._id }).select("-__v");
-    let totalDonations = 0;
-    if (donor) {
-      totalDonations = donor.totalDonations;
-    } else {
-      const requests = await DonationRequestModel.countDocuments({ createdBy: user._id });
-      totalDonations = requests;
-    }
-    
-    return {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      bloodGroup: user.bloodGroup,
-      district: user.district,
-      upazila: user.upazila,
-      avatar: user.avatar,
-      role: user.role,
-      isBlocked: user.isBlocked,
-      totalDonations,
-    };
-  }));
-  
-  return donors;
+  if (filters.name) query.name = { $regex: filters.name, $options: "i" };
+  if (filters.bloodGroup) query.bloodGroup = filters.bloodGroup;
+
+  const [users, total] = await Promise.all([
+    UserModel.find(query)
+      .select("-password")
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    UserModel.countDocuments(query),
+  ]);
+
+  const donors = await Promise.all(
+    users.map(async (user) => {
+      const stats = await getDonationStats(String(user._id));
+      return buildDonor(user, stats.totalDonations, stats.lastDonationDate);
+    })
+  );
+
+  return { donors, total, page, limit, totalPages: Math.ceil(total / limit) };
 }
