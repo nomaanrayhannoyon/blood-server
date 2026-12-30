@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getStatistics } from "./utils";
+import { getStatistics } from "./utils.js";
 
 const router = Router();
 

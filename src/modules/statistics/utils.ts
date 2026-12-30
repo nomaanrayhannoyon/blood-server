@@ -1,4 +1,4 @@
-import { DonationRequestModel, UserModel, PaymentRecordModel, FundingRecordModel } from "../auth/db";
+import { DonationRequestModel, UserModel, PaymentRecordModel, FundingRecordModel } from "../auth/db.js";
 
 export async function getStatistics() {
   // Total donation requests

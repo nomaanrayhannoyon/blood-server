@@ -1,21 +1,21 @@
 import cors from "cors";
 
-export const corsOptions = {
-  origin: function (origin: string | undefined, callback: any) {
-    // Allow requests with no origin (like mobile apps, curl requests)
+const allowedOrigins = () =>
+  (process.env.CORS_ORIGIN || "http://localhost:3000")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+export const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    // Allow requests with no origin (curl, mobile apps, same-origin)
     if (!origin) return callback(null, true);
-    
-    const allowedOrigins = process.env.CORS_ORIGIN 
-      ? [process.env.CORS_ORIGIN]
-      : ["http://localhost:3000"];
-    
-    if (allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(null, true); // Allow all for development - restrict in production
+    if (allowedOrigins().includes(origin) || process.env.NODE_ENV !== "production") {
+      return callback(null, true);
     }
+    return callback(new Error(`Origin ${origin} not allowed by CORS`));
   },
   credentials: true,
-  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "Cookie"],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "Cookie", "stripe-signature"],
 };
