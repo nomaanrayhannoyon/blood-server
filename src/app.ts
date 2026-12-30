@@ -17,6 +17,7 @@ import fundingRoutes from "./modules/funding/routes.js";
 import paymentRoutes, { webhookRouter } from "./modules/payments/routes.js";
 import statisticRoutes from "./modules/statistics/routes.js";
 import chatbotRoutes from "./modules/chatbot/routes.js";
+import uploadRoutes from "./modules/uploads/routes.js";
 
 const app: Express = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -103,6 +104,7 @@ app.use("/api/donation-requests", donationRoutes);
 
 // Protected routes
 app.use("/api/users", authenticateToken, userRoutes);
+app.use("/api/uploads", uploadRoutes);
 app.use("/api/payments", authenticateToken, paymentRoutes);
 app.use("/api/statistics", authenticateToken, requireRole("admin"), statisticRoutes);
 

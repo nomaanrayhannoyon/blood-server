@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ZodError } from "zod";
 import { optionalAuth, authenticateToken, blockCheck, requireRole } from "../../middleware/auth.js";
+import { normalizeDistrict } from "../../constants/locations.js";
 import {
   createDonationRequest,
   deleteDonationRequest,
@@ -17,7 +18,7 @@ router.get("/", optionalAuth, async (req, res) => {
     const result = await getAllDonationRequests({
       status: req.query.status as string,
       bloodGroup: req.query.bloodGroup as string,
-      district: req.query.district as string,
+      district: normalizeDistrict(req.query.district as string) || undefined,
       upazila: req.query.upazila as string,
       createdBy: req.query.createdBy as string,
       mine: req.query.mine === "true",

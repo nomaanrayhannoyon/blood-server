@@ -32,7 +32,7 @@ before(async () => {
   const admin = await req("POST", "/api/auth/register", {
     fullName: "Integration Admin", email: adminEmail,
     password: "password123", confirmPassword: "password123",
-    bloodGroup: "A+", district: "Dhaka", upazila: "Dhaka",
+    bloodGroup: "A+", district: "Dhaka", upazila: "Dhamrai",
   });
   assert.equal(admin.status, 201);
   adminCookie = admin.setCookie.split(";")[0];
@@ -44,7 +44,7 @@ before(async () => {
   const donor = await req("POST", "/api/auth/register", {
     fullName: "Integration Donor", email: donorEmail,
     password: "password123", confirmPassword: "password123",
-    bloodGroup: "O+", district: "Chittagong", upazila: "Chattogram",
+    bloodGroup: "O+", district: "Chittagong", upazila: "Anwara",
   });
   assert.equal(donor.status, 201);
   donorCookie = donor.setCookie.split(";")[0];
@@ -132,7 +132,7 @@ test("role-based authorization and blocked user restrictions", async () => {
 test("donation request CRUD, filtering, pagination and status transition rules", async () => {
   const created = await req("POST", "/api/donation-requests", {
     title: "Integration blood need", description: "Urgent", bloodGroup: "AB+",
-    unitsNeeded: 2, district: "Dhaka", upazila: "Dhaka",
+    unitsNeeded: 2, district: "Dhaka", upazila: "Dhamrai",
   }, donorCookie);
   assert.equal(created.status, 201);
   const id = created.json.request.id;

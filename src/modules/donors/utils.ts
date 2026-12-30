@@ -1,4 +1,5 @@
 import { UserModel, DonorModel, DonationRequestModel } from "../auth/db.js";
+import { normalizeDistrict } from "../../constants/locations.js";
 
 function buildDonor(user: any, totalDonations: number, lastDonationDate?: Date | null) {
   return {
@@ -51,7 +52,7 @@ export async function searchDonors(filters: {
   const query: any = { isBlocked: false, role: { $in: ["donor", "volunteer", "admin"] } };
 
   if (filters.bloodGroup) query.bloodGroup = filters.bloodGroup;
-  if (filters.district) query.district = filters.district;
+  if (filters.district) query.district = normalizeDistrict(filters.district);
   if (filters.upazila) query.upazila = filters.upazila;
   if (filters.name) query.name = { $regex: filters.name, $options: "i" };
   if (filters.bloodGroup) query.bloodGroup = filters.bloodGroup;
