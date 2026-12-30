@@ -1,70 +1,89 @@
 import { Router } from "express";
-import { getAllUsers, getUserById, updateUserBlockStatus, updateUserRole } from "./utils";
+import { ZodError } from "zod";
+import { authenticateToken, blockCheck, requireRole } from "../../middleware/auth.js";
+import {
+  getAllUsers,
+  getUserById,
+  updateProfile,
+  updateUserBlockStatus,
+  updateUserRole,
+} from "./utils.js";
 
 const router = Router();
 
-// GET: Get all users (admin only)
-router.get("/", async (req, res) => {
+// Self profile management (any authenticated, non-blocked user)
+router.patch("/profile", authenticateToken, blockCheck(), async (req, res) => {
   try {
-    const users = await getAllUsers();
-    res.json({
-      success: true,
-      users,
-    });
+    const result = await updateProfile(req.user!.userId, req.body);
+    res.json({ success: true, user: result.user });
   } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message || "Failed to fetch users",
-    });
+    handleUserError(res, error, "Failed to update profile");
   }
 });
 
-// GET: Get user by ID
-router.get("/:id", async (req, res) => {
+// Get all users with pagination and role/search filtering (admin only)
+router.get("/", authenticateToken, requireRole("admin"), async (req, res) => {
+  try {
+    const result = await getAllUsers({
+      page: Number(req.query.page) || 1,
+      limit: Number(req.query.limit) || 10,
+      role: req.query.role as string,
+      search: req.query.search as string,
+    });
+    res.json({ success: true, ...result });
+  } catch (error: any) {
+    handleUserError(res, error, "Failed to fetch users");
+  }
+});
+
+// Get user by ID (admin only)
+router.get("/:id", authenticateToken, requireRole("admin"), async (req, res) => {
   try {
     const user = await getUserById(req.params.id);
-    res.json({
-      success: true,
-      user,
-    });
+    res.json({ success: true, user });
   } catch (error: any) {
-    res.status(404).json({
-      success: false,
-      message: error.message || "User not found",
-    });
+    handleUserError(res, error, "User not found", 404);
   }
 });
 
-// PATCH: Block/Unblock user (admin only)
-router.patch("/:id/block", async (req, res) => {
+// Block / Unblock a user (admin only)
+router.patch("/:id/block", authenticateToken, requireRole("admin"), async (req, res) => {
   try {
+    if (req.params.id === req.user!.userId) {
+      return res.status(400).json({ success: false, message: "You cannot block yourself" });
+    }
     const result = await updateUserBlockStatus(req.params.id, req.body.isBlocked);
-    res.json({
-      success: true,
-      user: result.user,
-    });
+    res.json({ success: true, user: result.user });
   } catch (error: any) {
-    res.status(400).json({
-      success: false,
-      message: error.message || "Failed to update user block status",
-    });
+    handleUserError(res, error, "Failed to update user block status");
   }
 });
 
-// PATCH: Update user role (admin only)
-router.patch("/:id/role", async (req, res) => {
+// Change a user's role (admin only)
+router.patch("/:id/role", authenticateToken, requireRole("admin"), async (req, res) => {
   try {
+    if (req.params.id === req.user!.userId) {
+      return res.status(400).json({ success: false, message: "You cannot change your own role" });
+    }
     const result = await updateUserRole(req.params.id, req.body.role);
-    res.json({
-      success: true,
-      user: result.user,
-    });
+    res.json({ success: true, user: result.user });
   } catch (error: any) {
-    res.status(400).json({
-      success: false,
-      message: error.message || "Failed to update user role",
-    });
+    handleUserError(res, error, "Failed to update user role");
   }
 });
+
+function handleUserError(res: any, error: any, fallback: string, defaultStatus = 400) {
+  if (error instanceof ZodError) {
+    return res.status(400).json({
+      success: false,
+      message: error.issues[0]?.message || fallback,
+      errors: error.flatten().fieldErrors,
+    });
+  }
+  return res.status(error.statusCode || defaultStatus).json({
+    success: false,
+    message: error.message || fallback,
+  });
+}
 
 export default router;
