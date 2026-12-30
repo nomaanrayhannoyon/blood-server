@@ -139,6 +139,15 @@ app.use((_req: Request, res: Response) => {
 
 app.use(errorHandler());
 
+// Root endpoint
+app.get("/", (_req: Request, res: Response) => {
+  res.status(200).json({
+    status: "ok",
+    message: "VitalDrop API is running",
+    health: "/api/health",
+  });
+});
+
 // Vercel serverless function handler — delegates to Express app
 // Vercel runtime invokes this function for each HTTP request
 export default async function handler(req: Request, res: Response) {
