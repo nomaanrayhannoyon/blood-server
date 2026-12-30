@@ -25,11 +25,15 @@ const UserSchema = new mongoose.Schema(
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    id: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  }
 );
 
 // Indexes
-UserSchema.index({ email: 1 });
 UserSchema.index({ role: 1 });
 UserSchema.index({ isBlocked: 1 });
 
@@ -51,7 +55,12 @@ const DonationRequestSchema = new mongoose.Schema(
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    id: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  }
 );
 
 DonationRequestSchema.index({ status: 1 });
@@ -68,7 +77,12 @@ const DonorSchema = new mongoose.Schema(
     lastDonationDate: { type: Date },
     totalUnitsDonated: { type: Number, default: 0 },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    id: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  }
 );
 
 export const DonorModel = mongoose.model("Donor", DonorSchema);
@@ -84,7 +98,12 @@ const PaymentRecordSchema = new mongoose.Schema(
     stripeSessionId: { type: String },
     createdAt: { type: Date, default: Date.now },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    id: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  }
 );
 
 PaymentRecordSchema.index({ stripePaymentId: 1 }, { unique: true });
@@ -103,7 +122,12 @@ const FundingRecordSchema = new mongoose.Schema(
     status: { type: String, enum: ["pending", "completed", "failed"], default: "completed" },
     createdAt: { type: Date, default: Date.now },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    id: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  }
 );
 FundingRecordSchema.index({ stripeSessionId: 1 }, { sparse: true, unique: true });
 
