@@ -6,7 +6,6 @@ import cookieParser from "cookie-parser";
 
 import "./modules/auth/db.js";
 import { authenticateToken, requireRole, errorHandler } from "./middleware/auth.js";
-import { corsOptions } from "./middleware/cors.js";
 import { UserModel } from "./modules/auth/db.js";
 import { auth as betterAuth } from "./modules/auth/better-auth.js";
 import authRoutes from "./modules/auth/routes.js";
@@ -29,7 +28,24 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-app.use(cors(corsOptions));
+
+const allowedOrigins = [
+  'http://localhost:3000/',
+  process.env.CORS_ORIGIN
+];
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
+    credentials: true,
+  })
+); 
 app.use(
   express.json({
     limit: "10mb",
