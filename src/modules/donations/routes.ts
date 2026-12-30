@@ -79,6 +79,15 @@ router.patch("/:id", authenticateToken, blockCheck(), async (req, res) => {
 
     if (body.status) {
       const target = body.status;
+      if (
+        actor.role !== "admin" &&
+        (existing.status === "done" || existing.status === "canceled")
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "Completed or canceled requests cannot be modified",
+        });
+      }
       if (!isStaff) {
         const allowed: Record<string, string[]> = {
           pending: isOwner ? ["canceled"] : ["inProgress"],
