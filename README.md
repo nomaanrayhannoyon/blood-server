@@ -1,96 +1,122 @@
 # VitalDrop Server
+# VitalDrop — Backend API
 
-Express.js + MongoDB/Mongoose API for the VitalDrop Blood Donation Application.
+VitalDrop Backend is the server-side application of the VitalDrop Blood Donation Platform. It provides REST APIs for authentication, user management, donor search, donation requests, file uploads, payment processing, and other platform services.
 
-## Requirements
+**Live API:** https://vitaldrop-api.onrender.com/api
 
-- Node.js 18+
-- MongoDB running on `mongodb://localhost:27017/vitaldrop` (or a remote `MONGODB_URI`)
+**Client Website:** https://blood-donation-client-blue.vercel.app/
 
-## Setup
+**Repository:** https://github.com/nomaanrayhannoyon/blood-server
+
+## Features
+
+- **Authentication:** Secure user registration, login, session management, and logout.
+- **Role-Based Authorization:** Support for Admin, Volunteer, and Donor permissions.
+- **User Management:** Manage user information, roles, and account statuses.
+- **Donor Management:** Retrieve and filter donors by blood group and location.
+- **Donation Requests:** Create, retrieve, update, and manage donation requests.
+- **Request Status Management:** Handle donation request status changes.
+- **Location Validation:** Validate Bangladesh districts and upazilas.
+- **Avatar Upload:** Handle profile image uploads through ImageBB.
+- **Payment Integration:** Process payment-related operations using Stripe.
+- **AI Chatbot Support:** Provide backend integration for blood-donation-related assistance.
+- **Data Validation:** Validate incoming request data using Zod.
+- **Database Integration:** Store application data using MongoDB and Mongoose.
+- **API Security:** Apply authentication, authorization, validation, and secure configuration practices.
+
+## Technologies Used
+
+- Node.js
+- Express.js
+- TypeScript
+- MongoDB
+- Mongoose
+- Better Auth
+- JWT
+- Zod
+- Stripe
+- ImageBB API
+- OpenRouter API integration
+
+## Installation
+
+Clone the repository:
 
 ```bash
-cd server
-npm install
-cp .env.example .env   # fill in your own values
-npm run dev            # http://localhost:5000
+git clone https://github.com/nomaanrayhannoyon/blood-server.git
 ```
 
-Production build:
+Navigate to the project directory:
 
 ```bash
-npm run build          # emits dist/
-npm start              # node dist/app.js
-npm run lint
-npm run typecheck      # tsc --noEmit
-npm test               # integration tests (requires server + MongoDB running)
+cd blood-server
+```
+
+Install dependencies:
+
+```bash
+npm install
 ```
 
 ## Environment Variables
 
-| Variable | Description |
-| --- | --- |
-| `MONGODB_URI` | MongoDB connection string |
-| `JWT_SECRET` | Secret used to sign httpOnly auth cookies |
-| `JWT_EXPIRES_IN` | Token lifetime, e.g. `7d` |
-| `PORT` | Server port (default `5000`) |
-| `CORS_ORIGIN` | Allowed frontend origin (default `http://localhost:3000`) |
-| `STRIPE_SECRET_KEY` | Real Stripe secret key (`sk_test_...`) — required for checkout |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret (`whsec_...`) |
-| `STRIPE_SUCCESS_URL` | Redirect after successful payment |
-| `STRIPE_CANCEL_URL` | Redirect after cancelled payment |
-| `BETTER_AUTH_SECRET` | Secret for Better Auth session API |
-| `BETTER_AUTH_URL` | Base URL for Better Auth |
-| `OPENAI_API_KEY` | Optional: enables OpenAI answers in the chatbot (falls back to built-in knowledge base) |
+Create a `.env` file in the server root directory.
 
-> Never commit `.env` or real credentials. Placeholder Stripe keys will cause
-> `/api/payments/checkout` to return `503` with a clear configuration message.
+Configure the following variables according to your server configuration:
 
-## Authentication
+```env
+PORT=4000
+NODE_ENV=development
 
-- Registration (`POST /api/auth/register`) hashes passwords with bcrypt and creates a `donor` account.
-- Login (`POST /api/auth/login`) validates with bcrypt and sets an `httpOnly`, `SameSite=Lax` `auth_token` JWT cookie.
-- `GET /api/auth/me`, `POST /api/auth/logout`.
-- Every protected middleware checks the current user in MongoDB so role changes and account blocks take effect immediately.
-- Better Auth's official MongoDB adapter is also mounted at `/api/better-auth/*`.
+MONGODB_URI=your_mongodb_connection_string
 
-## API Overview
+JWT_SECRET=your_jwt_secret
+BETTER_AUTH_SECRET=your_better_auth_secret
+BETTER_AUTH_URL=http://localhost:4000
 
-| Method & Path | Access | Description |
-| --- | --- | --- |
-| `GET /api/health` | Public | Server + MongoDB status |
-| `POST /api/auth/register`, `/login`, `/logout` | Public | Authentication |
-| `GET /api/auth/me` | Auth | Current user |
-| `GET /api/donation-requests`, `/:id` | Public | Filter (`status`, `bloodGroup`, `district`, `upazila`, `mine`) + pagination |
-| `POST /api/donation-requests` | Donor/Volunteer/Admin | Create request |
-| `PATCH /api/donation-requests/:id` | Auth + ownership/role | Edit details or transition status |
-| `DELETE /api/donation-requests/:id` | Owner/Admin | Delete request |
-| `GET /api/donors`, `/api/donors/search`, `/:id` | Public | Donor search with pagination |
-| `GET /api/funding` | Public | Funding records |
-| `POST /api/funding` | Admin | Create funding campaign |
-| `POST /api/payments/checkout` | Auth | Create Stripe Checkout Session |
-| `GET /api/payments/verify/:sessionId` | Auth | Verify session directly with Stripe |
-| `GET /api/payments/history` | Auth | Caller's payment records |
-| `POST /api/payments/webhook` | Public (Stripe signed) | Idempotent payment status + funding record creation |
-| `GET /api/users` | Admin | Paginated user list |
-| `PATCH /api/users/:id/block`, `/:id/role` | Admin | Block/unblock and role management |
-| `PATCH /api/users/profile` | Auth | Self profile updates |
-| `GET /api/statistics` | Admin | Aggregated platform stats |
-| `POST /api/chatbot/message`, `GET /api/chatbot/history` | Public | AI blood donation assistant |
+CLIENT_URL=http://localhost:3000
+SERVER_URL=http://localhost:4000
 
-## Stripe Webhook (local testing)
+IMAGEBB_API_KEY=your_imagebb_api_key
 
-```bash
-stripe listen --forward-to localhost:5000/api/payments/webhook
+STRIPE_SECRET_KEY=your_stripe_secret_key
+STRIPE_WEBHOOK_SECRET=your_stripe_webhook_secret
+
+OPENROUTER_API_KEY=your_openrouter_api_key
 ```
 
-Copy the printed `whsec_...` into `STRIPE_WEBHOOK_SECRET`. Payment confirmation is
-never trusted from the browser; status is verified via the webhook and server-side
-session retrieval. Duplicate sessions are protected by a unique index on
-`stripePaymentId` and idempotent funding record upserts.
+**Important:**
+- Never commit your `.env` file to GitHub.
+- Keep MongoDB credentials and API keys private.
+- Use production URLs and credentials in the deployment environment.
+- Optional integrations require their respective API credentials.
 
-## Promoting the first admin
+## Run Locally
 
-Register normally, then promote a user from an existing admin via
-`POST /api/admin/promote` with `{"userId": "<id>"}`, or set `role: "admin"` directly
-in MongoDB for the initial bootstrap user.
+Start the development server using the development script configured in `package.json`:
+
+```bash
+npm run dev
+```
+
+The local API server should run on the configured port.
+
+## Production Build
+
+```bash
+npm run build
+npm run start
+```
+
+## Deployment
+
+The backend is deployed on Render.
+
+**Live API:** https://vitaldrop-api.onrender.com/api
+
+The server uses MongoDB Atlas for database connectivity.
+
+---
+
+Developed as the backend of the VitalDrop Blood Donation Platform.
