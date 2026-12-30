@@ -20,7 +20,6 @@ import chatbotRoutes from "./modules/chatbot/routes.js";
 import uploadRoutes from "./modules/uploads/routes.js";
 
 const app: Express = express();
-const PORT = Number(process.env.PORT) || 5000;
 
 // Basic security headers
 app.use((_req: Request, res: Response, next: NextFunction) => {
@@ -43,31 +42,35 @@ app.use(
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// MongoDB connection: keep the API up so /api/health can report connection state.
+// MongoDB connection: lazy connect for serverless compatibility
+// Connect on first API request instead of at startup to avoid cold-start failures
 let mongoConnected = false;
+let mongoInitialized = false;
 const mongoUri = process.env.MONGODB_URI;
-if (mongoUri) {
-  mongoose
-    .connect(mongoUri)
-    .then(() => {
-      mongoConnected = true;
-      console.log("Connected to MongoDB");
-    })
-    .catch((err) => {
-      mongoConnected = false;
-      console.error("MongoDB connection error:", err.message);
+
+async function connectMongoDB() {
+  if (mongoInitialized || !mongoUri) {
+    return;
+  }
+  mongoInitialized = true;
+  try {
+    await mongoose.connect(mongoUri, {
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 45000,
     });
-} else {
-  console.error("MONGODB_URI is not configured");
+    mongoConnected = true;
+    console.log("Connected to MongoDB");
+  } catch (err: unknown) {
+    mongoConnected = false;
+    console.error("MongoDB connection error:", (err as Error).message);
+  }
 }
 
-mongoose.connection.on("disconnected", () => {
-  mongoConnected = false;
-  console.warn("MongoDB disconnected");
-});
-
-// Health check (public)
-app.get("/api/health", (_req: Request, res: Response) => {
+// Health check (public) - ensures MongoDB connection is attempted before responding
+app.get("/api/health", async (_req: Request, res: Response) => {
+  if (!mongoInitialized) {
+    await connectMongoDB();
+  }
   res.status(mongoConnected ? 200 : 503).json({
     status: mongoConnected ? "ok" : "degraded",
     database: mongoConnected ? "connected" : "disconnected",
@@ -135,9 +138,5 @@ app.use((_req: Request, res: Response) => {
 });
 
 app.use(errorHandler());
-
-app.listen(PORT, () => {
-  console.log(`VitalDrop server running on http://localhost:${PORT}`);
-});
 
 export { app };
