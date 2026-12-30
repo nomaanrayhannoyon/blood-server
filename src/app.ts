@@ -139,4 +139,13 @@ app.use((_req: Request, res: Response) => {
 
 app.use(errorHandler());
 
+// Vercel serverless function handler — delegates to Express app
+// Vercel runtime invokes this function for each HTTP request
+export default async function handler(req: Request, res: Response) {
+  // Forward the request to the Express app
+  // This processes all middleware, routes, error handlers, etc.
+  app(req, res);
+}
+
+// Preserve named export for TypeScript compatibility and other consumers
 export { app };
