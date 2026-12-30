@@ -42,35 +42,67 @@ app.use(
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// MongoDB connection: lazy connect for serverless compatibility
-// Connect on first API request instead of at startup to avoid cold-start failures
+// MongoDB connection: lazy connect for Vercel serverless compatibility
+// Connect on first API request instead of at startup to avoid cold-start failures.
+// Uses a shared connection promise to prevent concurrent duplicate connections.
+// Failed connections can retry on subsequent requests.
 let mongoConnected = false;
-let mongoInitialized = false;
+let mongoConnectPromise: Promise<void> | null = null;
 const mongoUri = process.env.MONGODB_URI;
 
-async function connectMongoDB() {
-  if (mongoInitialized || !mongoUri) {
+async function ensureMongoDBConnected(): Promise<void> {
+  // If already connected, return immediately
+  if (mongoConnected) {
     return;
   }
-  mongoInitialized = true;
-  try {
-    await mongoose.connect(mongoUri, {
-      serverSelectionTimeoutMS: 5000,
-      socketTimeoutMS: 45000,
-    });
-    mongoConnected = true;
-    console.log("Connected to MongoDB");
-  } catch (err: unknown) {
-    mongoConnected = false;
-    console.error("MongoDB connection error:", (err as Error).message);
+
+  // If a connection is already in progress, wait for it instead of starting a new one
+  if (mongoConnectPromise) {
+    await mongoConnectPromise;
+    if (mongoConnected) {
+      return;
+    }
+    // Connection failed, reset promise to allow retry
+    mongoConnectPromise = null;
   }
+
+  // Start new connection attempt only if URI is configured
+  if (!mongoUri) {
+    console.error("MONGODB_URI is not configured");
+    mongoConnected = false;
+    return;
+  }
+
+  mongoConnectPromise = (async () => {
+    try {
+      await mongoose.connect(mongoUri, {
+        serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 45000,
+      });
+      mongoConnected = true;
+      console.log("Connected to MongoDB");
+    } catch {
+      mongoConnected = false;
+      console.error("MongoDB connection error");
+      // Do NOT log the full error/message to avoid exposing credentials
+    } finally {
+      // CRITICAL: Always reset the promise so future requests can retry
+      // This is the key fix for the buffering timeout issue
+      mongoConnectPromise = null;
+    }
+  })();
+
+  // Wait for the connection promise to resolve/reject
+  await mongoConnectPromise;
+
+  // After the promise settles, reset it so future calls can retry
+  // (This handles the case where connectMongoDB was called before the promise settled)
+  mongoConnectPromise = null;
 }
 
 // Health check (public) - ensures MongoDB connection is attempted before responding
 app.get("/api/health", async (_req: Request, res: Response) => {
-  if (!mongoInitialized) {
-    await connectMongoDB();
-  }
+  await ensureMongoDBConnected();
   res.status(mongoConnected ? 200 : 503).json({
     status: mongoConnected ? "ok" : "degraded",
     database: mongoConnected ? "connected" : "disconnected",
