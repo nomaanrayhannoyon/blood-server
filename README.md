@@ -23,6 +23,7 @@ npm run build          # emits dist/
 npm start              # node dist/app.js
 npm run lint
 npm run typecheck      # tsc --noEmit
+npm test               # integration tests (requires server + MongoDB running)
 ```
 
 ## Environment Variables
