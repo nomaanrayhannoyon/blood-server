@@ -1,151 +1,180 @@
 import Stripe from "stripe";
-import { PaymentRecordModel } from "../auth/db";
+import { z } from "zod";
+import { PaymentRecordModel } from "../auth/db.js";
+import { createFundingFromPayment } from "../funding/utils.js";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-  apiVersion: "2023-10-16",
+let stripeClient: Stripe | null = null;
+
+function isStripeConfigured() {
+  const key = process.env.STRIPE_SECRET_KEY;
+  return Boolean(key && key.startsWith("sk_") && !key.includes("your_stripe"));
+}
+
+export function getStripe(): Stripe {
+  if (!isStripeConfigured()) {
+    throw new Error(
+      "STRIPE_SECRET_KEY is not configured. Set a valid Stripe secret key in server/.env"
+    );
+  }
+  if (!stripeClient) {
+    stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY!, {
+      apiVersion: "2023-10-16",
+    });
+  }
+  return stripeClient;
+}
+
+const checkoutSchema = z.object({
+  amount: z.coerce.number().int().min(1, "Minimum contribution is $1").max(100000),
+  metadata: z.record(z.string()).optional(),
 });
 
-// Create Stripe checkout session
-export async function createCheckoutSession(amount: number, metadata: Record<string, string>) {
-  const session = await stripe.checkout.create({
+export async function createCheckoutSession(
+  rawAmount: unknown,
+  metadata: Record<string, string> = {},
+  userId: string
+) {
+  const { amount } = checkoutSchema.parse({ amount: rawAmount, metadata });
+  const stripe = getStripe();
+  const cleanMetadata: Record<string, string> = {
+    userId,
+    description: String(metadata.description || "VitalDrop Blood Donation Support").slice(0, 400),
+  };
+
+  const session = await stripe.checkout.sessions.create({
     payment_method_types: ["card"],
     line_items: [
       {
         price_data: {
           currency: "usd",
           product_data: {
-            name: "VitalDrop Blood Donation",
+            name: "VitalDrop Blood Donation Support",
+            description: cleanMetadata.description,
           },
-          unit_amount: amount * 100, // Stripe expects amount in cents
+          unit_amount: amount * 100,
         },
+        quantity: 1,
       },
     ],
     mode: "payment",
-    amount_subtotal: amount * 100,
-    metadata: metadata,
-    success_url: `${process.env.STRIPE_SUCCESS_URL || "http://localhost:3000"}/payment-success?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${process.env.STRIPE_CANCEL_URL || "http://localhost:3000"}/payment-cancelled`,
+    client_reference_id: userId,
+    metadata: cleanMetadata,
+    success_url: `${process.env.STRIPE_SUCCESS_URL || "http://localhost:3000/payment-success"}?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: process.env.STRIPE_CANCEL_URL || "http://localhost:3000/payment-cancelled",
   });
+
+  // Reserve the session ID so duplicate submissions or webhooks cannot create
+  // duplicate payment records.
+  await PaymentRecordModel.findOneAndUpdate(
+    { stripePaymentId: session.id },
+    {
+      $setOnInsert: {
+        userId,
+        amount,
+        stripePaymentId: session.id,
+        stripeSessionId: session.id,
+        description: cleanMetadata.description,
+        status: "pending",
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
 
   return { sessionId: session.id, url: session.url };
 }
 
-// Verify payment status
-export async function verifyPayment(paymentId: string) {
-  const payment = await PaymentRecordModel.findOne({ stripePaymentId: paymentId });
-  
-  if (!payment) {
-    // Check if it's a new payment
-    const session = await stripe.checkout.sessions.retrieve(paymentId);
-    
-    const newPayment = new PaymentRecordModel({
-      userId: session.metadata?.userId || "",
-      amount: session.amount_total ? Math.round(session.amount_total / 100) : 0,
-      stripePaymentId: paymentId,
-      status: session.payment_status === "paid" ? "succeeded" : "failed",
-    });
-    
-    await newPayment.save();
-    
-    return { payment: newPayment };
+// Server-side verification: Stripe is the source of truth, never the frontend.
+export async function verifyPayment(sessionId: string, userId: string) {
+  if (!sessionId || typeof sessionId !== "string") {
+    throw new Error("Invalid session ID");
   }
-  
+  const stripe = getStripe();
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+  if (session.metadata?.userId && session.metadata.userId !== userId) {
+    throw new Error("Payment does not belong to the authenticated user");
+  }
+
+  const status = session.payment_status === "paid" ? "succeeded" : "pending";
+  const amount = session.amount_total ? Math.round(session.amount_total / 100) : 0;
+  const description = session.metadata?.description;
+
+  const payment = await PaymentRecordModel.findOneAndUpdate(
+    { stripePaymentId: sessionId },
+    {
+      $set: { status, amount, description, stripeSessionId: sessionId },
+      $setOnInsert: { userId, stripePaymentId: sessionId },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+
+  if (status === "succeeded") {
+    await createFundingFromPayment({
+      stripeSessionId: sessionId,
+      userId: payment.userId ? String(payment.userId) : userId,
+      amount,
+      description,
+    });
+  }
+
   return { payment };
 }
 
-// Get payment history
-export async function getPaymentHistory() {
-  return await PaymentRecordModel.find()
-    .sort({ createdAt: -1 })
-    .limit(50);
+export async function getPaymentHistory(userId: string) {
+  return await PaymentRecordModel.find({ userId }).sort({ createdAt: -1 }).limit(100);
 }
 
-// Stripe Webhook Handler
 export async function handleStripeWebhook(rawBody: Buffer, signature: string) {
-  let event;
-  
-  try {
-    event = stripe.webhooks.constructEvent(
-      rawBody,
-      signature,
-      process.env.STRIPE_WEBHOOK_SECRET!
-    );
-  } catch (err: any) {
-    console.error(`Webhook signature verification failed: ${err.message}`);
-    return { success: false, error: "Webhook signature verification failed" };
+  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!secret || secret.includes("your_webhook_secret")) {
+    throw new Error("STRIPE_WEBHOOK_SECRET is not configured");
   }
-  
-  // Handle the checkout.session.completed event
-  if (event.type === "checkout.session.completed") {
+  const stripe = getStripe();
+  const event = stripe.webhooks.constructEvent(rawBody, signature, secret);
+
+  if (
+    event.type === "checkout.session.completed" ||
+    event.type === "checkout.session.async_payment_succeeded"
+  ) {
     const session = event.data.object as Stripe.Checkout.Session;
-    
-    // Find or create payment record
-    let payment = await PaymentRecordModel.findOne({ stripePaymentId: session.id });
-    
-    if (!payment) {
-      payment = new PaymentRecordModel({
-        userId: session.metadata?.userId || "",
-        amount: session.amount_total ? Math.round(session.amount_total / 100) : 0,
-        stripePaymentId: session.id,
-        status: session.payment_status === "paid" ? "succeeded" : "failed",
+    const status = session.payment_status === "paid" ? "succeeded" : "pending";
+    const amount = session.amount_total ? Math.round(session.amount_total / 100) : 0;
+    const userId = session.metadata?.userId || session.client_reference_id;
+
+    const payment = await PaymentRecordModel.findOneAndUpdate(
+      { stripePaymentId: session.id },
+      {
+        $set: { status, amount, description: session.metadata?.description },
+        $setOnInsert: {
+          userId: userId || undefined,
+          stripePaymentId: session.id,
+          stripeSessionId: session.id,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    if (status === "succeeded") {
+      await createFundingFromPayment({
+        stripeSessionId: session.id,
+        userId: payment.userId ? String(payment.userId) : undefined,
+        amount,
+        description: session.metadata?.description,
       });
     }
-    
-    // Update payment status
-    payment.status = session.payment_status === "paid" ? "succeeded" : "failed";
-    await payment.save();
-    
-    // Create or update funding record if metadata includes funding info
-    if (session.metadata?.fundingRecordId) {
-      const fundingRecord = await FundingRecordModel.findByIdAndUpdate(
-        session.metadata.fundingRecordId,
-        { status: payment.status === "succeeded" ? "completed" : "failed" },
-        { new: true }
-      );
-    }
-    
-    return { success: true, payment };
+
+    return { received: true, paymentId: String(payment._id), status };
   }
-  
-  // Handle the payment_intent.succeeded event
-  if (event.type === "payment_intent.succeeded") {
-    const paymentIntent = event.data.object as Stripe.PaymentIntent;
-    
-    let payment = await PaymentRecordModel.findOne({ stripePaymentId: paymentIntent.id });
-    
-    if (!payment) {
-      payment = new PaymentRecordModel({
-        userId: "",
-        amount: paymentIntent.amount ? Math.round(paymentIntent.amount / 100) : 0,
-        stripePaymentId: paymentIntent.id,
-        status: "succeeded",
-      });
-    }
-    
-    await payment.save();
-    
-    return { success: true, payment };
+
+  if (
+    event.type === "checkout.session.expired" ||
+    event.type === "checkout.session.async_payment_failed" ||
+    event.type === "payment_intent.payment_failed"
+  ) {
+    const id = event.data.object.id;
+    await PaymentRecordModel.updateOne({ stripePaymentId: id }, { $set: { status: "failed" } });
+    return { received: true, status: "failed" };
   }
-  
-  // Handle the payment_intent.payment_failed event
-  if (event.type === "payment_intent.payment_failed") {
-    const paymentIntent = event.data.object as Stripe.PaymentIntent;
-    
-    let payment = await PaymentRecordModel.findOne({ stripePaymentId: paymentIntent.id });
-    
-    if (!payment) {
-      payment = new PaymentRecordModel({
-        userId: "",
-        amount: paymentIntent.amount ? Math.round(paymentIntent.amount / 100) : 0,
-        stripePaymentId: paymentIntent.id,
-        status: "failed",
-      });
-    }
-    
-    await payment.save();
-    
-    return { success: true, payment };
-  }
-  
-  return { success: true, event };
+
+  return { received: true, event: event.type };
 }
