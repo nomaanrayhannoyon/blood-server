@@ -1,99 +1,141 @@
 import { Router } from "express";
-import { 
-  getAllDonationRequests, 
-  getDonationRequestById, 
-  createDonationRequest, 
+import { ZodError } from "zod";
+import { optionalAuth, authenticateToken, blockCheck, requireRole } from "../../middleware/auth.js";
+import {
+  createDonationRequest,
+  deleteDonationRequest,
+  getAllDonationRequests,
+  getDonationRequestById,
   updateDonationRequest,
-  deleteDonationRequest 
-} from "./utils";
+} from "./utils.js";
 
 const router = Router();
 
-// GET: Get all donation requests with filtering
-router.get("/", async (req, res) => {
+// Public browsing with filtering & pagination
+router.get("/", optionalAuth, async (req, res) => {
   try {
-    const requests = await getAllDonationRequests({
+    const result = await getAllDonationRequests({
       status: req.query.status as string,
       bloodGroup: req.query.bloodGroup as string,
       district: req.query.district as string,
+      upazila: req.query.upazila as string,
+      createdBy: req.query.createdBy as string,
+      mine: req.query.mine === "true",
+      userId: req.user?.userId,
+      page: req.query.page as string,
+      limit: req.query.limit as string,
     });
-    res.json({
-      success: true,
-      requests,
-    });
+    res.json({ success: true, ...result });
   } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      message: error.message || "Failed to fetch donation requests",
-    });
+    handleDonationError(res, error, "Failed to fetch donation requests", 500);
   }
 });
 
-// GET: Get single donation request
-router.get("/:id", async (req, res) => {
+// Public detail view
+router.get("/:id", optionalAuth, async (req, res) => {
   try {
     const request = await getDonationRequestById(req.params.id);
-    res.json({
-      success: true,
-      request,
-    });
+    res.json({ success: true, request });
   } catch (error: any) {
-    res.status(404).json({
-      success: false,
-      message: error.message || "Donation request not found",
-    });
+    handleDonationError(res, error, "Donation request not found", 404);
   }
 });
 
-// POST: Create new donation request (authenticated users)
-router.post("/", async (req, res) => {
+// Create request (authenticated, non-blocked)
+router.post(
+  "/",
+  authenticateToken,
+  blockCheck(),
+  requireRole("donor", "volunteer", "admin"),
+  async (req, res) => {
+    try {
+      const result = await createDonationRequest(req.body, req.user!.userId);
+      res.status(201).json({ success: true, request: result.request });
+    } catch (error: any) {
+      handleDonationError(res, error, "Failed to create donation request");
+    }
+  }
+);
+
+// Update request fields or status with ownership/role rules
+router.patch("/:id", authenticateToken, blockCheck(), async (req, res) => {
   try {
-    const result = await createDonationRequest({
-      ...req.body,
-      createdBy: req.user?.id,
-    });
-    res.status(201).json({
-      success: true,
-      request: result.request,
-    });
+    const existing = await getDonationRequestById(req.params.id);
+    const actor = req.user!;
+    const isOwner = String(existing.createdBy?._id || existing.createdBy) === actor.userId;
+    const isAssignedDonor = String(existing.donorId?._id || existing.donorId) === actor.userId;
+    const isStaff = actor.role === "admin" || actor.role === "volunteer";
+    const body = { ...req.body };
+
+    // Non-staff can only update status, not request content
+    if (!isStaff && Object.keys(body).some((key) => key !== "status")) {
+      return res.status(403).json({ success: false, message: "Only the owner or staff can edit request details" });
+    }
+    if (isStaff || (isOwner && existing.status === "pending")) {
+      // allowed to update content
+    } else if (Object.keys(body).some((key) => key !== "status")) {
+      return res.status(403).json({ success: false, message: "Only pending requests can be edited by their owner" });
+    }
+
+    if (body.status) {
+      const target = body.status;
+      if (!isStaff) {
+        const allowed: Record<string, string[]> = {
+          pending: isOwner ? ["canceled"] : ["inProgress"],
+          inProgress: isAssignedDonor ? ["done", "canceled"] : isOwner ? ["canceled"] : [],
+          done: [],
+          canceled: [],
+        };
+        const permitted = allowed[existing.status] || [];
+        if (!permitted.includes(target)) {
+          return res.status(403).json({
+            success: false,
+            message: `Cannot change status from ${existing.status} to ${target}`,
+          });
+        }
+        if (target === "inProgress" && !isOwner && !existing.donorId) {
+          body.donorId = actor.userId;
+        }
+      } else if (target === "inProgress" && !body.donorId && !existing.donorId && !isOwner) {
+        body.donorId = actor.userId;
+      }
+    }
+
+    const result = await updateDonationRequest(req.params.id, body);
+    res.json({ success: true, request: result.request });
   } catch (error: any) {
-    res.status(400).json({
-      success: false,
-      message: error.message || "Failed to create donation request",
-    });
+    handleDonationError(res, error, "Failed to update donation request");
   }
 });
 
-// PATCH: Update donation request
-router.patch("/:id", async (req, res) => {
+// Delete request (owner of pending request or admin)
+router.delete("/:id", authenticateToken, blockCheck(), async (req, res) => {
   try {
-    const result = await updateDonationRequest(req.params.id, req.body);
-    res.json({
-      success: true,
-      request: result.request,
-    });
-  } catch (error: any) {
-    res.status(400).json({
-      success: false,
-      message: error.message || "Failed to update donation request",
-    });
-  }
-});
-
-// DELETE: Delete donation request
-router.delete("/:id", async (req, res) => {
-  try {
+    const existing = await getDonationRequestById(req.params.id);
+    const actor = req.user!;
+    const isOwner = String(existing.createdBy?._id || existing.createdBy) === actor.userId;
+    if (!(actor.role === "admin" || (isOwner && existing.status === "pending"))) {
+      return res.status(403).json({ success: false, message: "You are not allowed to delete this request" });
+    }
     await deleteDonationRequest(req.params.id);
-    res.json({
-      success: true,
-      message: "Donation request deleted successfully",
-    });
+    res.json({ success: true, message: "Donation request deleted successfully" });
   } catch (error: any) {
-    res.status(400).json({
-      success: false,
-      message: error.message || "Failed to delete donation request",
-    });
+    handleDonationError(res, error, "Failed to delete donation request");
   }
 });
+
+function handleDonationError(res: any, error: any, fallback: string, defaultStatus = 400) {
+  if (error instanceof ZodError) {
+    return res.status(400).json({
+      success: false,
+      message: error.issues[0]?.message || fallback,
+      errors: error.flatten().fieldErrors,
+    });
+  }
+  return res.status(error.statusCode || defaultStatus).json({
+    success: false,
+    message: error.message || fallback,
+  });
+}
 
 export default router;
