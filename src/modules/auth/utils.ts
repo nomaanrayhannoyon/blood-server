@@ -1,69 +1,83 @@
-import { betterAuth } from "better-auth";
-import { db } from "./db";
+import bcrypt from "bcryptjs";
+import { UserModel } from "./db.js";
+import { signToken } from "./tokens.js";
+import { loginSchema, registerSchema } from "./validation.js";
+import type { z } from "zod";
 
-export const auth = betterAuth({
-  database: {
-    type: "mongoose",
-    users: db.models?.User || db.model("User", new mongoose.Schema({
-      name: String,
-      email: { type: String, unique: true },
-      password: String,
-      bloodGroup: String,
-      district: String,
-      upazila: String,
-      avatar: String,
-      role: { type: String, default: "donor" },
-      isBlocked: { type: Boolean, default: false },
-    })),
-  },
-  emailAndPassword: {
-    enabled: true,
-  },
-});
-
-// Helper functions
-export async function login(data: { email: string; password: string }) {
-  return await auth.authenticate(data);
+export function sanitizeUser(user: any) {
+  return {
+    id: String(user._id),
+    name: user.name,
+    email: user.email,
+    avatar: user.avatar,
+    bloodGroup: user.bloodGroup,
+    district: user.district,
+    upazila: user.upazila,
+    role: user.role,
+    isBlocked: Boolean(user.isBlocked),
+    createdAt: user.createdAt,
+  };
 }
 
-export async function register(data: {
-  fullName: string;
-  email: string;
-  password: string;
-  confirmPassword: string;
-  bloodGroup?: string;
-  district?: string;
-  upazila?: string;
-}) {
-  // Validate passwords match
-  if (data.password !== data.confirmPassword) {
-    throw new Error("Passwords do not match");
+export async function register(input: z.infer<typeof registerSchema>) {
+  const data = registerSchema.parse(input);
+  const existing = await UserModel.findOne({ email: data.email });
+  if (existing) {
+    throw new ValidationError("User already exists with this email", 409);
   }
 
-  // Create user with Donor role by default
-  const result = await auth.signup({
+  const hashedPassword = await bcrypt.hash(data.password, 10);
+  const user = await UserModel.create({
+    name: data.fullName,
     email: data.email,
-    password: data.password,
-    additionalFields: {
-      name: data.fullName,
-      bloodGroup: data.bloodGroup,
-      district: data.district,
-      upazila: data.upazila,
-      role: "donor" as const,
-    },
+    password: hashedPassword,
+    bloodGroup: data.bloodGroup,
+    district: data.district,
+    upazila: data.upazila,
+    avatar: data.avatar || data.avatarUrl,
+    role: "donor",
+    isBlocked: false,
   });
 
-  return result;
+  const token = signToken({
+    userId: String(user._id),
+    role: user.role as "donor",
+    isBlocked: false,
+  });
+
+  return { user: sanitizeUser(user), token };
 }
 
-export async function getCurrentUser() {
-  const session = await auth.getUserSession();
-  if (!session?.user) {
-    throw new Error("No active session");
+export async function login(input: z.infer<typeof loginSchema>) {
+  const data = loginSchema.parse(input);
+  const user = await UserModel.findOne({ email: data.email }).select("+password");
+  if (!user) {
+    throw new ValidationError("Invalid email or password", 401);
   }
-  return { user: session.user };
+
+  const valid = await bcrypt.compare(data.password, user.password);
+  if (!valid) {
+    throw new ValidationError("Invalid email or password", 401);
+  }
+
+  if (user.isBlocked) {
+    throw new ValidationError("Your account has been blocked. Please contact support.", 403);
+  }
+
+  const token = signToken({
+    userId: String(user._id),
+    role: user.role as "admin" | "donor" | "volunteer",
+    isBlocked: Boolean(user.isBlocked),
+  });
+
+  return { user: sanitizeUser(user), token };
 }
 
-export async function logout() {
-  await auth.signOut();
+export class ValidationError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = "ValidationError";
+    this.statusCode = statusCode;
+  }
 }

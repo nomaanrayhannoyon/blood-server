@@ -15,7 +15,7 @@ const UserSchema = new mongoose.Schema(
   {
     name: { type: String, required: true },
     email: { type: String, required: true, unique: true },
-    password: { type: String, required: true },
+    password: { type: String, required: true, select: false },
     bloodGroup: { type: String },
     district: { type: String },
     upazila: { type: String },
@@ -80,10 +80,15 @@ const PaymentRecordSchema = new mongoose.Schema(
     amount: { type: Number, required: true },
     stripePaymentId: { type: String, required: true },
     status: { type: String, enum: ["pending", "succeeded", "failed"], default: "pending" },
+    description: { type: String },
+    stripeSessionId: { type: String },
     createdAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
+
+PaymentRecordSchema.index({ stripePaymentId: 1 }, { unique: true });
+PaymentRecordSchema.index({ userId: 1 });
 
 export const PaymentRecordModel = mongoose.model("PaymentRecord", PaymentRecordSchema);
 
@@ -94,11 +99,16 @@ const FundingRecordSchema = new mongoose.Schema(
     description: { type: String },
     amount: { type: Number, required: true },
     donorId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    stripeSessionId: { type: String },
+    status: { type: String, enum: ["pending", "completed", "failed"], default: "completed" },
     createdAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
+FundingRecordSchema.index({ stripeSessionId: 1 }, { sparse: true, unique: true });
 
 export const FundingRecordModel = mongoose.model("FundingRecord", FundingRecordSchema);
+
+export const db = mongoose;
 
 console.log("Models loaded successfully - UserModel:", UserModel.modelName);
